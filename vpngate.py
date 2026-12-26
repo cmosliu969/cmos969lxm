@@ -321,7 +321,9 @@ def check_one(node, session):
     try:
         r = session.get(url, timeout=CHECK_TIMEOUT, headers={"User-Agent": "Mozilla/5.0 (gate-checker)"})
         if r.status_code != 200:
-            out["error"] = f"HTTP {r.status_code}"
+            _t = re.sub(r"\s+", " ", r.text or "")
+            _m = re.search(r"<title>(.*?)</title>", _t, re.I)
+            out["error"] = f"HTTP {r.status_code} server={r.headers.get('server')} cf-mitigated={r.headers.get('cf-mitigated')} title={_m.group(1) if _m else ''} body={_t[:160]}"
             out["worker_error"] = True
             return out
         j = r.json()
