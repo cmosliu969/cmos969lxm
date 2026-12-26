@@ -307,56 +307,91 @@ def classify_network(host, exit_org, is_datacenter=None):
     return "unknown"
 
 
+SSTP_TIMEOUT = min(CHECK_TIMEOUT, float(os.environ.get("SSTP_TIMEOUT", "15")))
+# SSTP Call Connect Request (控制包, 封装协议 = PPP)
+_SSTP_CONNECT_REQ = bytes([0x10, 0x01, 0x00, 0x0E, 0x00, 0x01, 0x00, 0x01,
+                           0x00, 0x01, 0x00, 0x06, 0x00, 0x01])
+
+
+def _recv_until(sock, marker, limit=8192):
+    buf = b""
+    while marker not in buf and len(buf) < limit:
+        chunk = sock.recv(4096)
+        if not chunk:
+            break
+        buf += chunk
+    return buf
+
+
+def _recv_exact(sock, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            break
+        buf += chunk
+    return buf
+
+
+def sstp_handshake(host, port):
+    """在运行器上直接做 SSTP 握手 (不依赖 Cloudflare Worker):
+    TLS -> SSTP_DUPLEX_POST 需返回 HTTP 200 -> Call Connect Request 需返回 Connect Ack。
+    返回 (成功, 耗时ms, 错误信息)。"""
+    import socket, ssl, uuid
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    t0 = time.time()
+    with socket.create_connection((host, int(port)), timeout=SSTP_TIMEOUT) as raw:
+        raw.settimeout(SSTP_TIMEOUT)
+        with ctx.wrap_socket(raw, server_hostname=None) as tls:
+            req = (
+                "SSTP_DUPLEX_POST /sra_{BA195980-CD49-458b-9E23-C84EE0ADCD75}/ HTTP/1.1\r\n"
+                f"Host: {host}\r\n"
+                "Content-Length: 18446744073709551615\r\n"
+                f"SSTPCORRELATIONID: {{{str(uuid.uuid4()).upper()}}}\r\n\r\n"
+            ).encode()
+            tls.sendall(req)
+            head = _recv_until(tls, b"\r\n\r\n")
+            status = head.split(b"\r\n", 1)[0].decode("latin-1", "replace")
+            if " 200" not in status:
+                return False, None, f"SSTP HTTP 握手失败: {status or '无响应'}"
+            tls.sendall(_SSTP_CONNECT_REQ)
+            hdr = _recv_exact(tls, 4)
+            if len(hdr) < 4 or hdr[0] != 0x10:
+                return False, None, "SSTP 控制包无响应"
+            length = ((hdr[2] & 0x0F) << 8) | hdr[3]
+            body = _recv_exact(tls, max(0, length - 4))
+            msg_type = (body[0] << 8 | body[1]) if len(body) >= 2 else -1
+            ms = int((time.time() - t0) * 1000)
+            if msg_type == 0x0002:
+                return True, ms, None
+            if msg_type == 0x0003:
+                return False, ms, "SSTP Connect NAK"
+            return False, ms, f"SSTP 未知响应类型 {msg_type}"
+
+
 def check_one(node, session):
-    """调用 Worker 检测单节点。返回节点+检测结果的合并 dict。
-    单节点失败 (网络错误/非 200/坏 JSON) 不会抛出, 统一记 success=False。"""
-    url = WORKER_CHECK_URL + quote(f"{node['host']}:{node['port']}", safe="")
+    """在 GitHub Actions 运行器上直接检测单节点 (SSTP 握手)。
+    单节点失败不会抛出, 统一记 success=False。"""
     out = dict(node)
     out["protocol"] = "sstp"
     out["link"] = f"sstp://vpn:vpn@{node['host']}:{node['port']}"
     out["status"] = "failed"
     out["checked_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     out["exit"] = None
-    out["residential"] = "unknown"
+    out["colo"] = None
+    out["residential"] = classify_network(node["host"], None, None)
+    target = node.get("ip") or node["host"]
     try:
-        r = session.get(url, timeout=CHECK_TIMEOUT, headers={"User-Agent": "Mozilla/5.0 (gate-checker)"})
-        if r.status_code != 200:
-            _t = re.sub(r"\s+", " ", r.text or "")
-            _m = re.search(r"<title>(.*?)</title>", _t, re.I)
-            out["error"] = f"HTTP {r.status_code} server={r.headers.get('server')} cf-mitigated={r.headers.get('cf-mitigated')} title={_m.group(1) if _m else ''} body={_t[:160]}"
-            out["worker_error"] = True
-            return out
-        j = r.json()
-        ok = bool(j.get("success"))
-        out["success"] = ok
-        out["status"] = "success" if ok else "failed"
-        out["latency_ms"] = j.get("responseTime")
-        out["colo"] = j.get("colo")
-        out["error"] = (None if ok else (j.get("error") or j.get("message") or "check failed"))
-        # SSTP 版 Worker: 顶层直接返回 exit, 含真实 is_datacenter 标志 + 嵌套 asn 对象
-        exit_info = j.get("exit") or {}
-        if exit_info:
-            asn = exit_info.get("asn") or {}
-            org = asn.get("org") or asn.get("name") or ""
-            out["exit"] = {
-                "ip": exit_info.get("ip"),
-                "country": exit_info.get("country"),
-                "country_code": exit_info.get("country_code"),
-                "city": exit_info.get("city"),
-                "continent": exit_info.get("continent"),
-                "asn": asn.get("asn"),
-                "org": org,
-                "type": asn.get("type"),
-                "is_datacenter": exit_info.get("is_datacenter"),
-            }
-            out["residential"] = classify_network(out["host"], org, exit_info.get("is_datacenter"))
-        else:
-            out["residential"] = classify_network(out["host"], None, None)
-        return out
+        ok, ms, err = sstp_handshake(target, node["port"])
     except Exception as exc:
-        out["error"] = f"{type(exc).__name__}: {exc}"
-        out["worker_error"] = True
-        return out
+        ok, ms, err = False, None, f"{type(exc).__name__}: {exc}"
+    out["success"] = ok
+    out["status"] = "success" if ok else "failed"
+    out["latency_ms"] = ms
+    out["error"] = err
+    return out
 
 
 def check_all(nodes, session):
@@ -670,7 +705,7 @@ def main():
     log("VPN GATE", f"去重后: {len(uniq)}")
 
     # 3) 并发检测
-    log("CLOUDFLARE WORKER", f"提交检测: {len(uniq)} (并发 {CONCURRENCY}, 单请求超时 {CHECK_TIMEOUT}s)")
+    log("SSTP CHECK", f"提交检测: {len(uniq)} (并发 {CONCURRENCY}, 单请求超时 {CHECK_TIMEOUT}s)")
     t0 = time.time()
     results = check_all(uniq, session)
     elapsed = time.time() - t0
@@ -688,8 +723,11 @@ def main():
             log("CLOUDFLARE WORKER", f"异常样例 x{n}: {err[:300]}")
 
     # 硬性失败: Worker 完全不可达 (没有任何一个请求拿到正常响应)
-    if uniq and not success and len(worker_errors) == len(uniq):
-        die("Worker 全部请求异常, 检测服务不可用 — 本次运行判定失败 (不生成空结果)")
+    if uniq and not success:
+        from collections import Counter
+        for err, n in Counter(str(r.get("error")) for r in failed).most_common(3):
+            log("SSTP", f"失败样例 x{n}: {err[:300]}")
+        die("所有节点 SSTP 握手均失败 — 本次运行判定失败 (不生成空结果)")
 
     # 4) 结果 + 网页
     data = build_outputs(results, raw_count, sstp_count, source)
