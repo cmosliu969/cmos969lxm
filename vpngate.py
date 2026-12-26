@@ -680,6 +680,10 @@ def main():
     log("CLOUDFLARE WORKER", f"检测成功: {len(success)}")
     log("CLOUDFLARE WORKER", f"检测失败: {len(failed)}" + (f" (其中 Worker 异常 {len(worker_errors)})" if worker_errors else ""))
     log("CLOUDFLARE WORKER", f"耗时: {elapsed:.1f}s")
+    if worker_errors:
+        from collections import Counter
+        for err, n in Counter(str(r.get("error")) for r in worker_errors).most_common(3):
+            log("CLOUDFLARE WORKER", f"异常样例 x{n}: {err[:300]}")
 
     # 硬性失败: Worker 完全不可达 (没有任何一个请求拿到正常响应)
     if uniq and not success and len(worker_errors) == len(uniq):
