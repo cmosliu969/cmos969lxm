@@ -8,24 +8,37 @@
   :root {
     --bg: #0b1120; --panel: #111a2e; --panel2: #16233c; --border: #243450;
     --text: #dbe7ff; --muted: #7f93b8; --accent: #4cc2ff; --ok: #2fd08a;
-    --res: #b48cff; --dc: #ffb84d; --unk: #8a9bb5;
+    --res: #b48cff; --dc: #ffb84d; --unk: #8a9bb5; --err: #ff6b6b;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { background: var(--bg); color: var(--text); font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; min-height: 100vh; padding: 20px; }
   .wrap { max-width: 1100px; margin: 0 auto; }
   h1 { font-size: 22px; margin-bottom: 4px; }
-  .sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }
-  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+  .notice { display: none; border: 1px solid; border-radius: 8px; padding: 10px 14px; font-size: 13px; line-height: 1.5; margin-bottom: 14px; }
+  .notice.show { display: block; }
+  .notice.warn { background: rgba(255,184,77,.10); border-color: rgba(255,184,77,.55); color: #ffd49a; }
+  .notice.err { background: rgba(255,107,107,.10); border-color: rgba(255,107,107,.60); color: #ffb3b3; }
+  .cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 18px; }
+  @media (min-width: 720px) { .cards { grid-template-columns: repeat(3, 1fr); } }
+  @media (min-width: 980px) { .cards { grid-template-columns: repeat(6, 1fr); } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
   .card .k { color: var(--muted); font-size: 12px; }
-  .card .v { font-size: 24px; font-weight: 700; margin-top: 4px; }
+  .card .v { font-size: 24px; font-weight: 700; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .n { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .card.stale { border-color: rgba(255,184,77,.60); }
+  .card.stale .v { color: var(--dc); }
   .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
   .pill { background: var(--panel2); border: 1px solid var(--border); color: var(--text); border-radius: 999px; padding: 6px 14px; font-size: 13px; cursor: pointer; user-select: none; }
   .pill.on { border-color: var(--accent); color: var(--accent); }
   .legend { color: var(--muted); font-size: 12px; margin-bottom: 14px; }
-  .country { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 14px; overflow: hidden; }
+  .country { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 14px; overflow: hidden; }
   .country .head { display: flex; justify-content: space-between; padding: 12px 16px; background: var(--panel2); font-weight: 600; cursor: pointer; flex-wrap: wrap; gap: 6px; }
   .country .head .tag { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .country .head .chev { display: inline-block; margin-left: 6px; color: var(--muted); font-size: 11px; transition: transform .15s; }
+  .country.open .head .chev { transform: rotate(90deg); }
+  .country .body { display: none; overflow-x: auto; }
+  .country.open .body { display: block; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { padding: 9px 12px; text-align: left; border-top: 1px solid var(--border); }
   th { color: var(--muted); font-weight: 500; font-size: 12px; }
@@ -37,16 +50,17 @@
   .lat { color: var(--ok); }
   code { background: var(--panel2); padding: 2px 6px; border-radius: 5px; font-size: 12px; cursor: pointer; }
   code:hover { outline: 1px solid var(--accent); }
-  .empty { color: var(--muted); padding: 30px; text-align: center; }
-  .footer { color: var(--muted); font-size: 12px; margin-top: 20px; text-align: center; }
-  @media (max-width: 700px) { th, td { padding: 7px 8px; } .hide-m { display: none; } }
+  .empty { color: var(--muted); padding: 30px; text-align: center; line-height: 1.6; }
+  .footer { color: var(--muted); font-size: 12px; margin-top: 20px; text-align: center; line-height: 1.6; }
+  @media (max-width: 700px) { body { padding: 12px; } th, td { padding: 7px 8px; } .hide-m { display: none; } }
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>VPN Gate · SSTP 节点检测</h1>
-  <div class="sub">节点来自 VPN Gate（仅 TCP 入口中继），检测由 Cloudflare Worker 执行，GitHub Actions 定时刷新</div>
+  <div class="sub">节点来自 VPN Gate；检测由 GitHub Actions 在服务器上执行，每 30 分钟自动刷新</div>
 
+  <div class="notice" id="notice"></div>
   <div class="cards" id="cards"></div>
 
   <div class="bar">
@@ -55,86 +69,201 @@
     <span class="pill" data-f="datacenter">数据中心</span>
     <span class="pill" data-f="unknown">未识别</span>
   </div>
-  <div class="legend">「住宅 / 数据中心」为基于中继注册类型与出口运营商的估算，非严格判定。</div>
+  <div class="legend">「住宅 / 数据中心」为基于中继注册类型与出口运营商的估算，非严格判定。点击国家标题可展开或折叠，点击 host:port 可复制 sstp 链接。</div>
 
-  <div id="countries"></div>
+  <div id="countries"><div class="country"><div class="empty">加载中…</div></div></div>
 
   <div class="footer" id="foot">加载中…</div>
 </div>
 
 <script>
-let DATA = null, FILTER = "all";
+let DATA = null;
+let FILTER = "all";
+let LAST_ERROR = null;
+let OPEN = null;              // expanded country names; null until first render
+let FOOT_TIMER = null;
 
-function copyLink(text) {
-  if (navigator.clipboard) navigator.clipboard.writeText(text);
+const STALE_MINUTES = 90;     // workflow runs every 30 min; allow three missed runs
+
+function esc(v) {
+  return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+
+function num(v) {
+  return (v == null || v === "" || isNaN(Number(v))) ? "-" : Number(v).toLocaleString("zh-CN");
+}
+
+// generated_at is stored as UTC ("YYYY-MM-DD HH:MM:SS") without a zone marker.
+function parseUtc(s) {
+  if (!s) return null;
+  let t = String(s).trim().replace(" ", "T");
+  if (!/(Z|[+-]\d\d:?\d\d)$/i.test(t)) t += "Z";
+  const d = new Date(t);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function fmtBeijing(d) {
+  if (!d) return "-";
+  try {
+    const p = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, hourCycle: "h23"
+    }).formatToParts(d);
+    const o = {};
+    p.forEach(function (x) { o[x.type] = x.value; });
+    return o.year + "-" + o.month + "-" + o.day + " " + o.hour + ":" + o.minute + ":" + o.second;
+  } catch (e) {
+    return d.toISOString().replace("T", " ").slice(0, 19) + " UTC";
+  }
+}
+
+function ageMinutes(d) {
+  if (!d) return null;
+  return Math.max(0, Math.round((Date.now() - d.getTime()) / 60000));
+}
+
+function ageText(min) {
+  if (min == null) return "-";
+  if (min < 1) return "刚刚";
+  if (min < 60) return min + " 分钟";
+  const h = Math.floor(min / 60), m = min % 60;
+  return h + " 小时" + (m ? " " + m + " 分钟" : "");
 }
 
 function renderCards(d) {
   const s = d.stats || {};
+  const gen = parseUtc(d.generated_at);
+  const age = ageMinutes(gen);
+  const stale = age != null && age >= STALE_MINUTES;
+  const bj = fmtBeijing(gen).split(" ");
+  const datePart = bj[0] || "-";
+  const timePart = bj[1] || "-";
+  const ageNote = age == null ? "时间未知" : (age < 1 ? "刚刚更新" : ageText(age) + "前更新");
   const items = [
-    ["最后更新", d.generated_at || "-", "时区 UTC"],
-    ["SSTP 节点", s.sstp_nodes, "筛选自 VPN Gate"],
-    ["已检测", s.checked, "提交给 Worker"],
-    ["可用节点", s.success, "success = true"],
-    ["国家数量", s.countries, "按可用节点统计"],
-    ["住宅(估算)", s.residential_est, "数据中心 " + (s.datacenter_est || 0)]
+    { k: "最后更新（北京时间）", v: timePart, n: datePart + " · " + ageNote, stale: stale },
+    { k: "SSTP 节点", v: num(s.sstp_nodes), n: "筛选自 VPN Gate" },
+    { k: "已检测", v: num(s.checked), n: "本轮参与检测" },
+    { k: "可用节点", v: num(s.success), n: "检测成功" },
+    { k: "国家/地区", v: num(s.countries), n: "按可用节点统计" },
+    { k: "住宅 / 机房（估算）", v: num(s.residential_est) + " / " + num(s.datacenter_est), n: "注册类型与出口运营商估算" }
   ];
   document.getElementById("cards").innerHTML = items.map(function (x) {
-    return '<div class="card"><div class="k">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="k">' + x[2] + '</div></div>';
+    return '<div class="card' + (x.stale ? " stale" : "") + '"><div class="k">' + x.k + '</div>' +
+      '<div class="v">' + x.v + '</div><div class="n">' + x.n + '</div></div>';
   }).join("");
 }
 
+function badge(n) {
+  if (n.residential === "residential") return '<span class="badge b-res">住宅</span>';
+  if (n.residential === "datacenter") return '<span class="badge b-dc">机房</span>';
+  return '<span class="badge b-unk">未知</span>';
+}
+
 function rowHtml(n) {
-  let badge;
-  if (n.residential === "residential") badge = '<span class="badge b-res">住宅</span>';
-  else if (n.residential === "datacenter") badge = '<span class="badge b-dc">机房</span>';
-  else badge = '<span class="badge b-unk">未知</span>';
   const exit = n.exit ? ((n.exit.ip || "?") + " · " + (n.exit.org || n.exit.country || "")) : "-";
-  const date = (n.checked_at || "").split(" ")[0];
+  const date = String(n.checked_at || "").split(" ")[0];
   return '<tr>' +
-    '<td><code title="点击复制 sstp 链接">' + n.host + ':' + n.port + '</code></td>' +
-    '<td class="hide-m">' + (n.country_code || "") + '</td>' +
+    '<td><code title="点击复制 sstp 链接" data-host="' + esc(n.host) + '" data-port="' + esc(n.port) + '">' + esc(n.host) + ':' + esc(n.port) + '</code></td>' +
+    '<td class="hide-m">' + esc(n.country_code) + '</td>' +
     '<td>SSTP</td>' +
-    '<td class="lat">' + (n.latency_ms != null ? n.latency_ms + ' ms' : '-') + '</td>' +
-    '<td class="hide-m" style="color:var(--muted)">' + exit + '</td>' +
-    '<td>' + badge + '</td>' +
-    '<td class="hide-m" style="color:var(--muted)">' + date + '</td>' +
+    '<td class="lat">' + (n.latency_ms != null && !isNaN(Number(n.latency_ms)) ? esc(n.latency_ms) + ' ms' : '-') + '</td>' +
+    '<td class="hide-m" style="color:var(--muted)">' + esc(exit) + '</td>' +
+    '<td>' + badge(n) + '</td>' +
+    '<td class="hide-m" style="color:var(--muted)">' + esc(date) + '</td>' +
     '</tr>';
 }
 
 function renderCountries() {
   const box = document.getElementById("countries");
-  const entries = Object.entries(DATA.countries || {})
-    .map(function (x) {
-      const nodes = x[1].nodes.filter(function (n) { return FILTER === "all" || n.residential === FILTER; });
-      return [x[0], Object.assign({}, x[1], { nodes: nodes, count: nodes.length })];
-    })
-    .filter(function (x) { return x[1].nodes.length > 0; })
-    .sort(function (a, b) { return b[1].count - a[1].count; });
+  if (!DATA) {
+    box.innerHTML = '<div class="country"><div class="empty">数据尚未加载成功，请稍后刷新页面。</div></div>';
+    return;
+  }
+  const all = DATA.countries || {};
+  const total = Object.keys(all).reduce(function (a, k) { return a + ((all[k].nodes || []).length); }, 0);
+  if (!total) {
+    box.innerHTML = '<div class="country"><div class="empty">本轮没有可用的 SSTP 节点。<br>数据已正常加载，等待下一次自动刷新。</div></div>';
+    return;
+  }
+  const entries = Object.keys(all).map(function (k) {
+    const g = all[k] || {};
+    const nodes = (g.nodes || []).filter(function (n) { return FILTER === "all" || n.residential === FILTER; });
+    return [k, Object.assign({}, g, {
+      nodes: nodes,
+      count: nodes.length,
+      residential: nodes.filter(function (n) { return n.residential === "residential"; }).length,
+      datacenter: nodes.filter(function (n) { return n.residential === "datacenter"; }).length
+    })];
+  })
+  .filter(function (x) { return x[1].nodes.length > 0; })
+  .sort(function (a, b) { return b[1].count - a[1].count; });
 
   if (!entries.length) {
-    box.innerHTML = '<div class="country"><div class="empty">没有符合当前筛选的可用节点（本轮 Worker 判定全部不可用或无数据）</div></div>';
+    box.innerHTML = '<div class="country"><div class="empty">当前筛选下没有可用节点，换一个筛选条件试试。</div></div>';
     return;
+  }
+  if (OPEN === null) {
+    OPEN = new Set(entries.map(function (x) { return x[0]; }));
   }
   box.innerHTML = entries.map(function (x) {
     const name = x[0], g = x[1];
-    return '<div class="country">' +
-      '<div class="head" onclick="this.parentElement.classList.toggle(\'open\')">' +
-        '<span>🌏 ' + name + ' <span class="tag">' + (g.code || "") + '</span></span>' +
+    const open = OPEN.has(name) ? " open" : "";
+    return '<div class="country' + open + '">' +
+      '<div class="head" data-country="' + esc(name) + '">' +
+        '<span>' + esc(name) + ' <span class="tag">' + esc(g.code) + '</span><span class="chev">▶</span></span>' +
         '<span class="tag">' + g.count + ' 个节点 · 住宅 ' + g.residential + ' · 机房 ' + g.datacenter + '</span>' +
       '</div>' +
-      '<table><thead><tr><th>Host:Port</th><th class="hide-m">国码</th><th>协议</th><th>延迟</th><th class="hide-m">出口</th><th>类型</th><th class="hide-m">检测日期</th></tr></thead>' +
-      '<tbody>' + g.nodes.map(rowHtml).join("") + '</tbody></table>' +
+      '<div class="body"><table><thead><tr><th>Host:Port</th><th class="hide-m">国码</th><th>协议</th><th>延迟</th><th class="hide-m">出口</th><th>类型</th><th class="hide-m">检测日期</th></tr></thead>' +
+      '<tbody>' + g.nodes.map(rowHtml).join("") + '</tbody></table></div>' +
     '</div>';
   }).join("");
 }
 
-function render() {
-  renderCards(DATA);
-  renderCountries();
+function setNotice() {
+  const el = document.getElementById("notice");
+  const gen = DATA ? parseUtc(DATA.generated_at) : null;
+  const age = ageMinutes(gen);
+  if (LAST_ERROR && DATA) {
+    el.className = "notice err show";
+    el.innerHTML = "刷新失败（" + esc(LAST_ERROR) + "）。下面显示的是北京时间 " + esc(fmtBeijing(gen)) +
+      " 的数据，已 " + esc(ageText(age)) + "未更新，并非最新结果。";
+  } else if (LAST_ERROR) {
+    el.className = "notice err show";
+    el.textContent = "数据加载失败：" + LAST_ERROR + "。页面将在下一次自动刷新时重试。";
+  } else if (age != null && age >= STALE_MINUTES) {
+    el.className = "notice warn show";
+    el.textContent = "数据已 " + ageText(age) + "未更新（生成于北京时间 " + fmtBeijing(gen) + "），可能不是最新状态。";
+  } else {
+    el.className = "notice";
+    el.innerHTML = "";
+  }
+}
+
+function renderFoot() {
+  const f = document.getElementById("foot");
+  if (!DATA) {
+    f.textContent = LAST_ERROR ? "data.json 加载失败，等待重试…" : "加载中…";
+    return;
+  }
   const s = DATA.stats || {};
-  document.getElementById("foot").textContent =
-    "数据时间 " + (DATA.generated_at || "?") + " · 来源 " + (DATA.source || "?") + " · 可用 " + (s.success || 0) + " / 检测 " + (s.checked || 0) + " · 点击 host:port 复制 sstp 链接";
+  f.textContent = "数据时间 " + fmtBeijing(parseUtc(DATA.generated_at)) + "（北京时间） · 来源 " + (DATA.source || "?") +
+    " · 可用 " + (s.success || 0) + " / 检测 " + (s.checked || 0);
+}
+
+function flashFoot(msg) {
+  const f = document.getElementById("foot");
+  f.textContent = msg;
+  if (FOOT_TIMER) clearTimeout(FOOT_TIMER);
+  FOOT_TIMER = setTimeout(renderFoot, 2500);
+}
+
+function render() {
+  renderCards(DATA || {});
+  setNotice();
+  renderCountries();
+  renderFoot();
 }
 
 function setFilter(f) {
@@ -142,26 +271,57 @@ function setFilter(f) {
   document.querySelectorAll(".pill").forEach(function (p) { p.classList.toggle("on", p.dataset.f === f); });
   renderCountries();
 }
-document.querySelectorAll(".pill").forEach(function (p) { p.addEventListener("click", function () { setFilter(p.dataset.f); }); });
 
-// 点击 host:port 复制 sstp://vpn:vpn@host:port
+document.querySelectorAll(".pill").forEach(function (p) {
+  p.addEventListener("click", function () { setFilter(p.dataset.f); });
+});
+
+document.getElementById("countries").addEventListener("click", function (e) {
+  const head = e.target.closest(".head");
+  if (!head) return;
+  const el = head.parentElement;
+  const name = head.dataset.country || "";
+  if (!OPEN) OPEN = new Set();
+  if (el.classList.toggle("open")) OPEN.add(name); else OPEN.delete(name);
+});
+
+function fallbackCopy(text, done) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try { if (document.execCommand("copy")) done(); } catch (e) {}
+  document.body.removeChild(ta);
+}
+
 document.addEventListener("click", function (e) {
-  const code = e.target.closest("code");
+  const code = e.target.closest("code[data-host]");
   if (!code) return;
-  const m = code.textContent.match(/(.+):(\d+)$/);
-  if (m) copyLink("sstp://vpn:vpn@" + m[1] + ":" + m[2]);
+  const link = "sstp://vpn:vpn@" + code.dataset.host + ":" + code.dataset.port;
+  const done = function () { flashFoot("已复制 " + code.dataset.host + ":" + code.dataset.port + " 的 sstp 链接"); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(link).then(done).catch(function () { fallbackCopy(link, done); });
+  } else {
+    fallbackCopy(link, done);
+  }
 });
 
 async function load() {
   try {
-    const r = await fetch("data.json", { cache: "no-store" });
+    const r = await fetch("data.json?ts=" + Date.now(), { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
-    DATA = await r.json();
-    render();
+    const d = await r.json();
+    if (!d || typeof d !== "object" || typeof d.countries !== "object") throw new Error("数据格式不正确");
+    DATA = d;
+    LAST_ERROR = null;
   } catch (err) {
-    document.getElementById("foot").textContent = "data.json 加载失败: " + err + "（等待下一次 Action 生成）";
+    LAST_ERROR = (err && err.message) ? err.message : String(err);
   }
+  render();
 }
+
 load();
 setInterval(load, 60000);
 </script>
