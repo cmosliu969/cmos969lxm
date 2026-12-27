@@ -1,33 +1,108 @@
-name: A-share screening
+name: A-share market heat
 
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 1 * * 1"
+    - cron: "30 7 * * 1-5"
 
 permissions:
   contents: read
 
 jobs:
-  screen:
+  market-heat:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+      - name: Install Python and AKShare
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: Check required files
+      - name: Install packages
+        run: pip install akshare
+
+      - name: Fetch market data and create report
         run: |
-          test -f screen_v1.py || { echo "Missing screen_v1.py"; exit 1; }
-          test -f data/input.csv || { echo "Missing data/input.csv"; exit 1; }
+          python - <<'PY'
+          import akshare as ak
+          import csv
+          from datetime import datetime, timezone, timedelta
 
-      - name: Run screening
-        run: python screen_v1.py data/input.csv results.csv
+          df = ak.stock_zh_a_spot_em()
+          if df is None or df.empty:
+              raise SystemExit("行情接口没有返回数据，停止生成结果。")
 
-      - name: Save results
+          mapping = {
+              "代码": "code",
+              "名称": "name",
+              "最新价": "price",
+              "涨跌幅": "change_pct",
+              "成交额": "amount",
+              "量比": "volume_ratio",
+              "换手率": "turnover_pct",
+              "市盈率-动态": "pe_dynamic",
+              "市净率": "pb",
+              "流通市值": "float_market_cap",
+              "60日涨跌幅": "return_60d_pct",
+              "年初至今涨跌幅": "ytd_return_pct",
+          }
+          missing = [name for name in mapping if name not in df.columns]
+          if missing:
+              raise SystemExit(f"行情字段变化，停止生成结果：{missing}")
+
+          df = df.rename(columns=mapping)
+          now = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+
+          def number(value):
+              try:
+                  return float(value)
+              except (TypeError, ValueError):
+                  return None
+
+          rows = []
+          for _, item in df.iterrows():
+              ratio = number(item["volume_ratio"])
+              turnover = number(item["turnover_pct"])
+              ret60 = number(item["return_60d_pct"])
+              signals = []
+              if ratio is not None and ratio >= 1.5:
+                  signals.append("成交量升温")
+              if turnover is not None and turnover >= 10:
+                  signals.append("换手偏高，需结合流通盘核查")
+              if ret60 is not None and ret60 >= 10:
+                  signals.append("近60日表现较强")
+              if ratio is not None and ratio >= 1.5 and ret60 is not None and ret60 <= -10:
+                  signals.append("放量但近60日偏弱")
+
+              rows.append({
+                  "as_of_time": now,
+                  "code": item["code"],
+                  "name": item["name"],
+                  "price": item["price"],
+                  "change_pct": item["change_pct"],
+                  "amount": item["amount"],
+                  "volume_ratio": item["volume_ratio"],
+                  "turnover_pct": item["turnover_pct"],
+                  "pe_dynamic": item["pe_dynamic"],
+                  "pb": item["pb"],
+                  "float_market_cap": item["float_market_cap"],
+                  "return_60d_pct": item["return_60d_pct"],
+                  "ytd_return_pct": item["ytd_return_pct"],
+                  "heat_signals": "；".join(signals) if signals else "未触发热度提示",
+                  "note": "仅行情热度观察，未做基本面风险筛查",
+              })
+
+          with open("market_heat.csv", "w", newline="", encoding="utf-8-sig") as f:
+              writer = csv.DictWriter(f, fieldnames=rows[0].keys())
+              writer.writeheader()
+              writer.writerows(rows)
+
+          print(f"已生成行情观察表：{len(rows)}只；时间：{now}")
+          PY
+
+      - name: Save report
         uses: actions/upload-artifact@v4
         with:
-          name: screening-results
-          path: results.csv
+          name: a-share-market-heat
+          path: market_heat.csv
+          if-no-files-found: error
+          retention-days: 30
