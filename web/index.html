@@ -95,10 +95,10 @@ function num(v) {
   return (v == null || v === "" || isNaN(Number(v))) ? "-" : Number(v).toLocaleString("zh-CN");
 }
 
-// generated_at is stored as UTC ("YYYY-MM-DD HH:MM:SS") without a zone marker.
+// generated_at is UTC, e.g. "2026-12-27 12:14:45 UTC" or "2026-12-27 12:14:45".
 function parseUtc(s) {
   if (!s) return null;
-  let t = String(s).trim().replace(" ", "T");
+  let t = String(s).trim().replace(/\s*(UTC|GMT)$/i, "").replace(" ", "T");
   if (!/(Z|[+-]\d\d:?\d\d)$/i.test(t)) t += "Z";
   const d = new Date(t);
   return isNaN(d.getTime()) ? null : d;
