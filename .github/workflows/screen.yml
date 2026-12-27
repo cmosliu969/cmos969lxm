@@ -1,0 +1,33 @@
+name: A-share screening
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 1 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  screen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check required files
+        run: |
+          test -f screen_v1.py || { echo "Missing screen_v1.py"; exit 1; }
+          test -f data/input.csv || { echo "Missing data/input.csv"; exit 1; }
+
+      - name: Run screening
+        run: python screen_v1.py data/input.csv results.csv
+
+      - name: Save results
+        uses: actions/upload-artifact@v4
+        with:
+          name: screening-results
+          path: results.csv
